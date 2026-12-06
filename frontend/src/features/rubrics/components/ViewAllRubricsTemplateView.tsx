@@ -995,7 +995,7 @@ export default function ViewAllRubricsTemplateView({
               Rubrics
             </Typography>
             <Typography variant="body2" color="text.secondary">
-              Project EMBER Introductory Mathematics Self-Assessment
+              Teaching for PROWESS Introductory Mathematics Self-Assessment
             </Typography>
           </Box>
           <Chip label={`${rubrics.length} rubrics`} variant="outlined" />
