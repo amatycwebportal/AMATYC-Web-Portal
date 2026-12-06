@@ -65,25 +65,23 @@ jobs:
           script: |
             cd /app
 
-            # Remove any previously corrupted environment file
             rm -f .env
 
-            # Write environment variables
-            cat > .env << 'EOF'
-            POSTGRES_USER=${{ secrets.POSTGRES_USER }}
-            POSTGRES_PASSWORD=${{ secrets.POSTGRES_PASSWORD }}
-            POSTGRES_DB=${{ secrets.POSTGRES_DB }}
-            DATABASE_URL=${{ secrets.DATABASE_URL }}
-            FRONTEND_URL=${{ vars.FRONTEND_URL }}
-            BACKEND_URL=${{ vars.BACKEND_URL }}
-            VITE_BACKEND_URL=${{ vars.VITE_BACKEND_URL }}
-            GOOGLE_CALLBACK_URL=${{ vars.GOOGLE_CALLBACK_URL }}
-            GOOGLE_CLIENT_ID=${{ secrets.GOOGLE_CLIENT_ID }}
-            GOOGLE_CLIENT_SECRET=${{ secrets.GOOGLE_CLIENT_SECRET }}
-            SESSION_SECRET=${{ secrets.SESSION_SECRET }}
-            GMAIL_USER=${{ secrets.GMAIL_USER }}
-            GMAIL_APP_PASSWORD=${{ secrets.GMAIL_APP_PASSWORD }}
-            EOF
+            printf '%s\n' \
+              'POSTGRES_USER=${{ secrets.POSTGRES_USER }}' \
+              'POSTGRES_PASSWORD=${{ secrets.POSTGRES_PASSWORD }}' \
+              'POSTGRES_DB=${{ secrets.POSTGRES_DB }}' \
+              'DATABASE_URL=${{ secrets.DATABASE_URL }}' \
+              'FRONTEND_URL=${{ vars.FRONTEND_URL }}' \
+              'BACKEND_URL=${{ vars.BACKEND_URL }}' \
+              'VITE_BACKEND_URL=${{ vars.VITE_BACKEND_URL }}' \
+              'GOOGLE_CALLBACK_URL=${{ vars.GOOGLE_CALLBACK_URL }}' \
+              'GOOGLE_CLIENT_ID=${{ secrets.GOOGLE_CLIENT_ID }}' \
+              'GOOGLE_CLIENT_SECRET=${{ secrets.GOOGLE_CLIENT_SECRET }}' \
+              'SESSION_SECRET=${{ secrets.SESSION_SECRET }}' \
+              'GMAIL_USER=${{ secrets.GMAIL_USER }}' \
+              'GMAIL_APP_PASSWORD=${{ secrets.GMAIL_APP_PASSWORD }}' \
+              > .env
 
             chmod 600 .env
 
