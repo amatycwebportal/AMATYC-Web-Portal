@@ -94,5 +94,12 @@ jobs:
             docker compose pull
             docker compose up -d --remove-orphans
 
+<<<<<<< HEAD
             # Clean up unused images
             docker image prune -f
+=======
+            # Previous releases become dangling once these containers own their
+            # tags. Remove only those images, and only after up succeeds, so the
+            # images just pulled stay and the replaced ones do not fill the disk.
+            docker image prune -f
+>>>>>>> d670f7d5490ed86e8188a6510f9c750962ce0ec1
