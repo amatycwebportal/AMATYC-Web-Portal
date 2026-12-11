@@ -5,6 +5,7 @@ import { prisma } from '@lib/prisma';
 import { GENERAL_PATHWAY_ID } from '@shared/pathways';
 import {
   buildGoogleCallbackPath,
+  ExpiredInvitationSignInError,
   resolveUnrecognizedSignIn,
   type GoogleSignInIdentity,
 } from '@lib/resolveUnrecognizedSignIn';
@@ -130,7 +131,35 @@ describe('resolveUnrecognizedSignIn', () => {
     expect(assignment).not.toBeNull();
   });
 
-  test('creates a standard user when the matching invitation is expired', async () => {
+  test('does not create a user when sign-in uses an expired invitation token', async () => {
+    const email = `expired-token-${randomUUID()}@example.com`;
+    const token = randomBytes(32).toString('hex');
+    const invitation = await prisma.invitation.create({
+      data: {
+        email,
+        institutionId,
+        role: 'LOCAL_LEADER',
+        token,
+        expiresAt: new Date(Date.now() - MILLISECONDS_PER_DAY),
+      },
+    });
+    invitationIdsToDelete.push(invitation.id);
+
+    await expect(
+      resolveUnrecognizedSignIn(buildIdentity(email), { inviteToken: token })
+    ).rejects.toBeInstanceOf(ExpiredInvitationSignInError);
+
+    const createdUser = await prisma.user.findFirst({
+      where: { email: { equals: email, mode: 'insensitive' } },
+    });
+    expect(createdUser).toBeNull();
+    const storedInvitation = await prisma.invitation.findUniqueOrThrow({
+      where: { id: invitation.id },
+    });
+    expect(storedInvitation.acceptedAt).toBeNull();
+  });
+
+  test('creates a standard user when sign-in has no invite token and the invitation is expired', async () => {
     const email = `expired-${randomUUID()}@example.com`;
     const invitation = await prisma.invitation.create({
       data: {

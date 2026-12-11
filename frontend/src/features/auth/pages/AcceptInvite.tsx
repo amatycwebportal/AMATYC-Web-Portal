@@ -25,6 +25,10 @@ const MISSING_BACKEND_MESSAGE = 'The invitation service is unavailable.';
 const NETWORK_ERROR_MESSAGE = 'We could not reach the server. Check your connection and try again.';
 const INVITE_NOT_FOUND_MESSAGE = 'This invitation could not be found.';
 const INVITE_EXPIRED_MESSAGE = 'This invitation is invalid or has expired.';
+const TOKEN_STATUS_ACTIVE = 'active';
+const TOKEN_STATUS_ACCEPTED = 'accepted';
+const TOKEN_STATUS_EXPIRED = 'expired';
+const TOKEN_STATUS_MISSING = 'missing';
 const INVITE_FAILED_MESSAGE =
   'Something went wrong while accepting this invitation. Please try again.';
 const INVITE_SUPPORT_EMAIL = 'amatyc.web.portal@gmail.com';
@@ -123,6 +127,50 @@ function getAcceptErrorResult(status: number, token: string): AcceptInviteResult
   return createErrorResult(INVITE_FAILED_MESSAGE);
 }
 
+async function fetchInvitationTokenStatus(
+  backendUrl: string,
+  token: string
+): Promise<string | null> {
+  const response = await fetch(
+    `${backendUrl}/invitations/token-status?token=${encodeURIComponent(token)}`
+  );
+  if (!response.ok) {
+    return null;
+  }
+  const body = (await response.json()) as { status?: string };
+  return body.status ?? null;
+}
+
+function getBlockedTokenStatusResult(status: string): AcceptInviteResult | null {
+  if (status === TOKEN_STATUS_EXPIRED) {
+    return createErrorResult(INVITE_EXPIRED_MESSAGE);
+  }
+  if (status === TOKEN_STATUS_MISSING) {
+    return createErrorResult(INVITE_NOT_FOUND_MESSAGE);
+  }
+  if (status === TOKEN_STATUS_ACTIVE || status === TOKEN_STATUS_ACCEPTED) {
+    return null;
+  }
+  return createErrorResult(INVITE_FAILED_MESSAGE);
+}
+
+async function resolveInviteTokenGate(input: {
+  token: string;
+  backendUrl: string;
+}): Promise<AcceptInviteResult | null> {
+  let status: string | null;
+  try {
+    status = await fetchInvitationTokenStatus(input.backendUrl, input.token);
+  } catch (error) {
+    console.error('Failed to check invitation before sign-in', error);
+    return createErrorResult(NETWORK_ERROR_MESSAGE);
+  }
+  if (!status) {
+    return createErrorResult(INVITE_FAILED_MESSAGE);
+  }
+  return getBlockedTokenStatusResult(status);
+}
+
 async function fetchAuthUser(backendUrl: string): Promise<Response> {
   return fetch(`${backendUrl}/auth/user`, { credentials: 'include' });
 }
@@ -168,6 +216,11 @@ async function resolveAcceptInviteResult(input: {
   token: string;
   backendUrl: string;
 }): Promise<AcceptInviteResult> {
+  const blockedTokenResult = await resolveInviteTokenGate(input);
+  if (blockedTokenResult) {
+    return blockedTokenResult;
+  }
+
   const signInPath = buildReturnPath('/sign-in', input.token);
 
   let authResponse: Response;

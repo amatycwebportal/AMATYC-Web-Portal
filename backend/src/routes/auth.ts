@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import type { Request, Response } from 'express';
+import type { NextFunction, Request, Response } from 'express';
 import passport from 'passport';
 import type { Profile } from 'passport';
 import type { User } from '@shared/types';
@@ -36,14 +36,24 @@ router.get('/google', (req: Request, res: Response, next) => {
   })(req, res, next);
 });
 
+function buildGoogleFailureRedirect(token: string | undefined): string {
+  if (!token) {
+    return '/api/auth/google/failure';
+  }
+  return `${env.FRONTEND_URL}/accept-invite?token=${encodeURIComponent(token)}`;
+}
+
 router.get(
   '/google/callback',
-  // Login regenerates the session. Keep the pre-login privacy consent so it can be saved on the user.
-  passport.authenticate('google', {
-    failureRedirect: '/api/auth/google/failure',
-    session: true,
-    keepSessionInfo: true,
-  }),
+  (req: Request, res: Response, next: NextFunction) => {
+    const token = typeof req.query.state === 'string' ? req.query.state : undefined;
+    // Login regenerates the session. Keep the pre-login privacy consent so it can be saved on the user.
+    passport.authenticate('google', {
+      failureRedirect: buildGoogleFailureRedirect(token),
+      session: true,
+      keepSessionInfo: true,
+    })(req, res, next);
+  },
   async (req: Request, res: Response) => {
     try {
       const request = req as Request & {

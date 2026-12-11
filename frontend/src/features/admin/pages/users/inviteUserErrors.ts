@@ -10,7 +10,7 @@ const INVITE_ERROR_DESCRIPTIONS: Record<string, string> = {
   'Cannot invite an existing Administrator':
     'Administrators cannot be added through this invite flow.',
   'A pending invitation already exists for this email.':
-    'An invitation is already pending for this address. Wait for it to be accepted or to expire, or ask an administrator for help.',
+    'An invitation for this address is still active. You can send a new one after it expires.',
   'An invitation already exists for this email.':
     'This address already has an invitation on file. You cannot send another until that record is cleared.',
   Forbidden: 'You do not have permission to send this invite.',
