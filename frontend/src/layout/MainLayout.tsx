@@ -130,7 +130,7 @@ export default function MainLayout() {
         }}
       >
         <AppBar
-          position="static"
+          position="sticky"
           color="default"
           elevation={1}
           sx={{ borderBottom: 1, borderColor: 'divider' }}
@@ -152,7 +152,12 @@ export default function MainLayout() {
               }}
               onClick={handleLogoClick}
             >
-              <Box component="img" src={logo} alt="AMATYC Logo" sx={{ height: 40, width: 'auto' }} />
+              <Box
+                component="img"
+                src={logo}
+                alt="AMATYC Logo"
+                sx={{ height: 40, width: 'auto' }}
+              />
               {/* Optional: Add AMATYC Logo Text */}
               {/* <Typography
                 variant="h6"

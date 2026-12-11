@@ -31,13 +31,16 @@ export interface PrivacyNoticePopup {
       label: string;
       required_for_consent: boolean;
     };
+    decline: {
+      label: string;
+    };
   };
 }
 
 export const PRIVACY_NOTICE_POPUP: PrivacyNoticePopup = {
   title: 'Privacy Notice and Consent',
   type: 'privacy_consent',
-  platform: 'EMBER Self-Assessment Platform',
+  platform: 'Teaching for PROWESS Self-Assessment Platform',
 
   intro: {
     heading: 'Purpose',
@@ -52,7 +55,7 @@ export const PRIVACY_NOTICE_POPUP: PrivacyNoticePopup = {
     {
       heading: 'Information We Collect',
       paragraphs: [
-        'The EMBER Self-Assessment Platform collects information that users voluntarily provide while participating in the self-assessment process, including:',
+        'The Teaching for PROWESS Self-Assessment Platform collects information that users voluntarily provide while participating in the self-assessment process, including:',
       ],
       bullets: [
         'User account information necessary to access the platform (e.g., name, institutional affiliation, and email address).',
@@ -71,30 +74,30 @@ export const PRIVACY_NOTICE_POPUP: PrivacyNoticePopup = {
         'Facilitate departmental self-assessment and institutional reflection.',
         'Support participating departments in identifying strengths, challenges, and opportunities for improvement.',
         'Inform the development and implementation of institutional action plans.',
-        'Support coaching conversations and technical assistance provided through the EMBER project.',
+        'Support coaching conversations and technical assistance provided through the Teaching for PROWESS project.',
         'Monitor project participation and progress.',
-        'Evaluate and improve the EMBER model, self-assessment process, and related project resources.',
+        'Evaluate and improve the Teaching for PROWESS model, self-assessment process, and related project resources.',
         'Produce aggregate summaries or reports describing overall project findings and trends.',
       ],
       important_note:
-        'Individual responses will not be used for employee performance evaluations, personnel decisions, or purposes unrelated to the EMBER project.',
+        'Individual responses will not be used for employee performance evaluations, personnel decisions, or purposes unrelated to the Teaching for PROWESS project.',
     },
 
     {
       heading: 'Who Will Have Access to Responses',
       paragraphs: [
-        'Access to information submitted through the EMBER Self-Assessment Platform is limited to individuals with a legitimate project-related need and may include:',
+        'Access to information submitted through the Teaching for PROWESS Self-Assessment Platform is limited to individuals with a legitimate project-related need and may include:',
       ],
       bullets: [
         'The submitting participant, as permitted by the platform.',
         "The institution's designated College lead(s).",
         'Portal administrators, who may see real names and emails when supporting the project.',
-        'Assigned EMBER consultants and coaches supporting the institution.',
+        'Assigned Teaching for PROWESS consultants and coaches supporting the institution.',
         'Authorized AMATYC project staff responsible for project administration, technical support, and evaluation.',
         'Authorized project partners, when necessary for project administration, reporting, or evaluation.',
       ],
       closing_text:
-        'Access is limited to individuals authorized to support implementation of the EMBER project.',
+        'Access is limited to individuals authorized to support implementation of the Teaching for PROWESS project.',
     },
 
     {
@@ -104,13 +107,13 @@ export const PRIVACY_NOTICE_POPUP: PrivacyNoticePopup = {
         'Whenever practical, information shared outside the immediate project team will be presented in summary or aggregate form rather than identifying individual participants.',
       ],
       important_note:
-        'Because departmental implementation teams are typically small, complete anonymity cannot be guaranteed. College leads see mathematician aliases rather than real names. Portal administrators, assigned EMBER consultants, and authorized project staff may have access to identifiable responses when necessary to support coaching, project implementation, and institutional planning.',
+        'Because departmental implementation teams are typically small, complete anonymity cannot be guaranteed. College leads see mathematician aliases rather than real names. Portal administrators, assigned Teaching for PROWESS consultants, and authorized project staff may have access to identifiable responses when necessary to support coaching, project implementation, and institutional planning.',
     },
 
     {
       heading: 'Data Stewardship and Security',
       paragraphs: [
-        'AMATYC serves as the administrator and steward of the EMBER Self-Assessment Platform and is responsible for maintaining information collected through the system.',
+        'AMATYC serves as the administrator and steward of the Teaching for PROWESS Self-Assessment Platform and is responsible for maintaining information collected through the system.',
         'Reasonable administrative and technical safeguards are used to protect information from unauthorized access, disclosure, alteration, or destruction.',
         'Information will be retained only as long as necessary to support project administration, evaluation, reporting obligations, and applicable record-retention requirements.',
       ],
@@ -119,7 +122,7 @@ export const PRIVACY_NOTICE_POPUP: PrivacyNoticePopup = {
     {
       heading: 'Voluntary Participation',
       paragraphs: [
-        'Participation in the EMBER Self-Assessment is voluntary.',
+        'Participation in the Teaching for PROWESS Self-Assessment is voluntary.',
         'By submitting information through the platform, participants consent to the collection, storage, and use of their information for the purposes described in this Privacy Notice.',
       ],
     },
@@ -127,7 +130,7 @@ export const PRIVACY_NOTICE_POPUP: PrivacyNoticePopup = {
     {
       heading: 'Questions',
       paragraphs: [
-        'Questions regarding this Privacy Notice or the EMBER Self-Assessment Platform may be directed to the AMATYC project team via amatyc.web.portal@gmail.com.',
+        'Questions regarding this Privacy Notice or the Teaching for PROWESS Self-Assessment Platform may be directed to the AMATYC project team via amatyc.web.portal@gmail.com.',
       ],
       contact: {
         email: 'amatyc.web.portal@gmail.com',
@@ -138,7 +141,7 @@ export const PRIVACY_NOTICE_POPUP: PrivacyNoticePopup = {
   participant_consent: {
     heading: 'Participant Consent',
     instruction:
-      'By selecting "I Agree" or by accessing and using the EMBER Self-Assessment Platform, you acknowledge that:',
+      'By selecting "I Agree" or by accessing and using the Teaching for PROWESS Self-Assessment Platform, you acknowledge that:',
     acknowledgements: [
       'You have read and understand this Privacy Notice.',
       'You understand who may access your responses.',
@@ -152,6 +155,9 @@ export const PRIVACY_NOTICE_POPUP: PrivacyNoticePopup = {
     agree: {
       label: 'I Agree',
       required_for_consent: true,
+    },
+    decline: {
+      label: 'I Do Not Agree',
     },
   },
 };
