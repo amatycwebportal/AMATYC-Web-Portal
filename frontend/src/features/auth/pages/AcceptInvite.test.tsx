@@ -40,6 +40,10 @@ function createJsonResponse(status: number, body: unknown): Response {
   });
 }
 
+function activeTokenStatusResponse(): Response {
+  return createJsonResponse(200, { status: 'active' });
+}
+
 describe('AcceptInvite waiting state', () => {
   beforeEach(() => {
     vi.stubEnv('VITE_BACKEND_URL', BACKEND_URL);
@@ -112,7 +116,10 @@ describe('AcceptInvite error routing', () => {
   it('sends signed-out people to sign in with the invite token', async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn().mockResolvedValue(createJsonResponse(401, { authenticated: false }))
+      vi
+        .fn()
+        .mockResolvedValueOnce(activeTokenStatusResponse())
+        .mockResolvedValueOnce(createJsonResponse(401, { authenticated: false }))
     );
 
     renderAcceptInvite(`/accept-invite/?token=${INVITE_TOKEN}`);
@@ -127,6 +134,7 @@ describe('AcceptInvite error routing', () => {
       'fetch',
       vi
         .fn()
+        .mockResolvedValueOnce(createJsonResponse(200, { status: 'accepted' }))
         .mockResolvedValueOnce(createJsonResponse(200, { user: consentedUser }))
         .mockResolvedValueOnce(createJsonResponse(409, { error: 'Invitation already accepted' }))
     );
@@ -141,10 +149,7 @@ describe('AcceptInvite error routing', () => {
   it('shows a home action when the invitation cannot be found', async () => {
     vi.stubGlobal(
       'fetch',
-      vi
-        .fn()
-        .mockResolvedValueOnce(createJsonResponse(200, { user: consentedUser }))
-        .mockResolvedValueOnce(createJsonResponse(404, { error: 'Invitation not found' }))
+      vi.fn().mockResolvedValueOnce(createJsonResponse(200, { status: 'missing' }))
     );
 
     renderAcceptInvite(`/accept-invite/?token=${INVITE_TOKEN}`);
@@ -155,17 +160,14 @@ describe('AcceptInvite error routing', () => {
   });
 
   it('shows a home action when the invitation is expired', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi
-        .fn()
-        .mockResolvedValueOnce(createJsonResponse(200, { user: consentedUser }))
-        .mockResolvedValueOnce(createJsonResponse(400, { error: 'Invitation expired' }))
-    );
+    const fetchMock = vi.fn().mockResolvedValueOnce(createJsonResponse(200, { status: 'expired' }));
+    vi.stubGlobal('fetch', fetchMock);
 
     renderAcceptInvite(`/accept-invite/?token=${INVITE_TOKEN}`);
 
     expect(await screen.findByText('This invitation is invalid or has expired.')).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain('/invitations/token-status?token=');
   });
 
   it('shows a home action when the server cannot be reached', async () => {
@@ -179,7 +181,13 @@ describe('AcceptInvite error routing', () => {
   });
 
   it('shows a home action when authentication fails for another reason', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(createJsonResponse(500, { error: 'down' })));
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValueOnce(activeTokenStatusResponse())
+        .mockResolvedValueOnce(createJsonResponse(500, { error: 'down' }))
+    );
 
     renderAcceptInvite(`/accept-invite/?token=${INVITE_TOKEN}`);
 

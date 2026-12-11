@@ -1,4 +1,5 @@
 import { assignAliasName } from '@lib/assignAliasName';
+import { isInvitationExpired } from '@lib/invitationLifetime';
 import { ensureRubricVersionForRubric } from '@lib/rubricVersion';
 import { AssignmentStatus, Prisma, UserRole, prisma, type User } from '@lib/prisma';
 import { GENERAL_PATHWAY_ID } from '@shared/pathways';
@@ -13,6 +14,27 @@ export type GoogleSignInIdentity = {
   email: string;
   name: string;
   avatarUrl: string;
+};
+
+export type InvitationTokenStatus = 'missing' | 'active' | 'expired' | 'accepted';
+
+const EXPIRED_INVITATION_SIGN_IN = 'INVITATION_EXPIRED';
+
+export class ExpiredInvitationSignInError extends Error {
+  constructor() {
+    super(EXPIRED_INVITATION_SIGN_IN);
+    this.name = 'ExpiredInvitationSignInError';
+  }
+}
+
+export function isExpiredInvitationSignInError(
+  error: unknown
+): error is ExpiredInvitationSignInError {
+  return error instanceof ExpiredInvitationSignInError;
+}
+
+type UnrecognizedSignInOptions = {
+  inviteToken?: string;
 };
 
 type InvitationGrant = {
@@ -48,13 +70,46 @@ export async function findRecognizedSignInUser(
 /**
  * Called only once the person has accepted the privacy notice: records consent on their
  * account, creating the account (and applying any open invitation) if it does not exist yet.
+ * An expired invite token never creates an account.
  */
-export async function completeConsentedSignIn(identity: GoogleSignInIdentity): Promise<User> {
+export async function completeConsentedSignIn(
+  identity: GoogleSignInIdentity,
+  options: UnrecognizedSignInOptions = {}
+): Promise<User> {
   const recognizedUser = await findRecognizedUser(identity);
   if (recognizedUser) {
     return recordPrivacyConsent(recognizedUser.id);
   }
+
+  await rejectExpiredInviteToken(options.inviteToken);
   return createUserForUnrecognizedSignIn(identity);
+}
+
+export async function readInvitationTokenStatus(token: string): Promise<InvitationTokenStatus> {
+  const invitation = await prisma.invitation.findUnique({
+    where: { token },
+    select: { acceptedAt: true, expiresAt: true },
+  });
+  if (!invitation) {
+    return 'missing';
+  }
+  if (invitation.acceptedAt) {
+    return 'accepted';
+  }
+  if (isInvitationExpired(invitation.expiresAt)) {
+    return 'expired';
+  }
+  return 'active';
+}
+
+async function rejectExpiredInviteToken(inviteToken: string | undefined): Promise<void> {
+  if (!inviteToken) {
+    return;
+  }
+  const status = await readInvitationTokenStatus(inviteToken);
+  if (status === 'expired') {
+    throw new ExpiredInvitationSignInError();
+  }
 }
 
 export async function grantInvitationAccess(

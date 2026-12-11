@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto';
 import request from 'supertest';
 import { afterAll, assert, beforeAll, describe, expect, test, vi } from 'vitest';
+import { INVITATION_LIFETIME_MS } from '@lib/invitationLifetime';
 import { prisma } from '@lib/prisma';
 import { withPrivacyConsent } from '../../../__tests__/withPrivacyConsent';
 
@@ -12,6 +13,21 @@ import { sendInviteEmail } from '@lib/mailer';
 import app from '../../app';
 
 const sendInviteEmailMock = vi.mocked(sendInviteEmail);
+const MILLISECONDS_PER_DAY = 86_400_000;
+const EXPIRY_ASSERTION_TOLERANCE_MS = 1_000;
+
+function expectInvitationLifetime(
+  expiresAt: Date,
+  startedAtMs: number,
+  finishedAtMs: number
+): void {
+  expect(expiresAt.getTime()).toBeGreaterThanOrEqual(
+    startedAtMs + INVITATION_LIFETIME_MS - EXPIRY_ASSERTION_TOLERANCE_MS
+  );
+  expect(expiresAt.getTime()).toBeLessThanOrEqual(
+    finishedAtMs + INVITATION_LIFETIME_MS + EXPIRY_ASSERTION_TOLERANCE_MS
+  );
+}
 
 describe('institution routes — create', () => {
   const createdInstitutionIds: string[] = [];
@@ -239,6 +255,72 @@ describe('institution routes — create', () => {
         where: { email: existingInvitationEmail },
       });
     }
+  });
+
+  test('POST /institutions/create refreshes an expired invitation onto the new institution', async () => {
+    assert(inviterUserId, 'inviter should exist after beforeAll');
+
+    const existingInstitution = await prisma.institution.create({
+      data: {
+        name: `Expired invitation institution ${randomUUID()}`,
+        academicSchoolYear: '24/25',
+      },
+    });
+    createdInstitutionIds.push(existingInstitution.id);
+    const localLeaderEmail = `expired-leader-${randomUUID()}@example.com`;
+    const previousToken = randomUUID().replaceAll('-', '');
+    const expiredInvitation = await prisma.invitation.create({
+      data: {
+        email: localLeaderEmail,
+        institutionId: existingInstitution.id,
+        role: 'USER',
+        token: previousToken,
+        expiresAt: new Date(Date.now() - MILLISECONDS_PER_DAY),
+        invitedByUser: { connect: { id: inviterUserId } },
+      },
+    });
+
+    sendInviteEmailMock.mockClear();
+    const name = `Refreshed institution ${randomUUID()}`;
+    const academicSchoolYear = '25/26';
+    const refreshStartedAt = Date.now();
+    const response = await request(app)
+      .post('/api/institutions/create')
+      .send({
+        name,
+        academicSchoolYear,
+        localLeaderName: 'Invitee Name',
+        localLeaderEmail,
+        invitedByuser: { id: inviterUserId },
+      });
+    const refreshFinishedAt = Date.now();
+
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ status: 'ok' });
+
+    const institutionRow = await prisma.institution.findFirst({ where: { name } });
+    assert(institutionRow, 'institution row should exist after create');
+    createdInstitutionIds.push(institutionRow.id);
+
+    const refreshed = await prisma.invitation.findUniqueOrThrow({
+      where: { id: expiredInvitation.id },
+    });
+    expect(refreshed.institutionId).toBe(institutionRow.id);
+    expect(refreshed.role).toBe('LOCAL_LEADER');
+    expect(refreshed.token).not.toBe(previousToken);
+    expect(refreshed.acceptedAt).toBeNull();
+    expect(refreshed.assignAllRubricsOnAccept).toBe(false);
+    expectInvitationLifetime(refreshed.expiresAt, refreshStartedAt, refreshFinishedAt);
+    expect(sendInviteEmailMock).toHaveBeenCalledTimes(1);
+    expect(sendInviteEmailMock).toHaveBeenCalledWith({
+      toEmail: localLeaderEmail,
+      token: refreshed.token,
+      institutionName: name,
+      academicSchoolYear,
+      role: 'LOCAL_LEADER',
+      invitedByName: 'Test Inviter',
+      expiresAt: refreshed.expiresAt,
+    });
   });
 
   test('POST /institutions/create returns 400 when academic school year format is invalid', async () => {

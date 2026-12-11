@@ -4,6 +4,7 @@ import request from 'supertest';
 import { afterAll, assert, beforeAll, describe, expect, test, vi } from 'vitest';
 
 import { sendInviteEmail } from '@lib/mailer';
+import { INVITATION_LIFETIME_MS } from '@lib/invitationLifetime';
 import { prisma } from '@lib/prisma';
 import { GENERAL_PATHWAY_ID } from '@shared/pathways';
 import { CURRENT_PRIVACY_POLICY_VERSION } from '@shared/privacyPolicy';
@@ -14,6 +15,20 @@ vi.mock('@lib/mailer', () => ({
 }));
 
 const MILLISECONDS_PER_DAY = 86_400_000;
+const EXPIRY_ASSERTION_TOLERANCE_MS = 1_000;
+
+function expectInvitationLifetime(
+  expiresAt: Date,
+  startedAtMs: number,
+  finishedAtMs: number
+): void {
+  expect(expiresAt.getTime()).toBeGreaterThanOrEqual(
+    startedAtMs + INVITATION_LIFETIME_MS - EXPIRY_ASSERTION_TOLERANCE_MS
+  );
+  expect(expiresAt.getTime()).toBeLessThanOrEqual(
+    finishedAtMs + INVITATION_LIFETIME_MS + EXPIRY_ASSERTION_TOLERANCE_MS
+  );
+}
 
 type TestSessionUser = {
   id: string;
@@ -138,6 +153,51 @@ describe('invitations routes', () => {
 
     expect(response.status).toBe(200);
     expect(response.body).toEqual({ status: 'ok' });
+  });
+
+  test('GET /invitations/token-status reports an expired token', async () => {
+    const token = randomBytes(32).toString('hex');
+    const email = `status-expired-${randomUUID()}@example.com`;
+    const invitation = await prisma.invitation.create({
+      data: {
+        email,
+        institutionId,
+        role: 'USER',
+        token,
+        expiresAt: new Date(Date.now() - MILLISECONDS_PER_DAY),
+      },
+    });
+    invitationIdsToDelete.push(invitation.id);
+
+    const testApp = buildInvitationsTestApp(undefined);
+    const response = await request(testApp).get('/api/invitations/token-status').query({ token });
+
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ status: 'expired' });
+    const createdUser = await prisma.user.findFirst({
+      where: { email: { equals: email, mode: 'insensitive' } },
+    });
+    expect(createdUser).toBeNull();
+  });
+
+  test('GET /invitations/token-status reports an active token', async () => {
+    const token = randomBytes(32).toString('hex');
+    const invitation = await prisma.invitation.create({
+      data: {
+        email: `status-active-${randomUUID()}@example.com`,
+        institutionId,
+        role: 'USER',
+        token,
+        expiresAt: new Date(Date.now() + MILLISECONDS_PER_DAY),
+      },
+    });
+    invitationIdsToDelete.push(invitation.id);
+
+    const testApp = buildInvitationsTestApp(undefined);
+    const response = await request(testApp).get('/api/invitations/token-status').query({ token });
+
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ status: 'active' });
   });
 
   test('POST /invitations/accept returns 401 when not authenticated', async () => {
@@ -417,6 +477,205 @@ describe('invitations routes', () => {
       error: 'A pending invitation already exists for this email.',
     });
     expect(sendInviteEmail).toHaveBeenCalledTimes(1);
+  });
+
+  test('POST /invitations/invite replaces an expired invitation and the new token can be accepted', async () => {
+    vi.mocked(sendInviteEmail).mockClear();
+
+    const email = `expired-reinvite-${randomUUID()}@example.com`;
+    const previousToken = randomBytes(32).toString('hex');
+    const expiredInvitation = await prisma.invitation.create({
+      data: {
+        email,
+        institutionId,
+        role: 'USER',
+        token: previousToken,
+        expiresAt: new Date(Date.now() - MILLISECONDS_PER_DAY),
+        assignAllRubricsOnAccept: false,
+        invitedByUser: { connect: { id: inviterUserId } },
+      },
+    });
+    invitationIdsToDelete.push(expiredInvitation.id);
+
+    const acceptingUser = await prisma.user.create({
+      data: {
+        googleId: `expired-reinvite-user-${randomUUID()}`,
+        name: 'Expired Reinvite User',
+        email: `expired-reinvite-user-${randomUUID()}@example.com`,
+        role: 'USER',
+      },
+    });
+
+    try {
+      const targetInstitution = await prisma.institution.findUniqueOrThrow({
+        where: { id: secondInstitutionId },
+      });
+      const testApp = buildInvitationsTestApp({
+        id: projectLeadUserId,
+        role: 'PROJECT_LEAD',
+      });
+      const refreshStartedAt = Date.now();
+      const response = await request(testApp).post('/api/invitations/invite').send({
+        email,
+        role: 'LOCAL_LEADER',
+        institutionId: secondInstitutionId,
+        assignAllRubricsOnAccept: true,
+      });
+      const refreshFinishedAt = Date.now();
+
+      expect(response.status).toBe(200);
+      expect(response.body).toEqual({ status: 'ok', assigned: false });
+
+      const refreshed = await prisma.invitation.findUniqueOrThrow({
+        where: { id: expiredInvitation.id },
+      });
+      expect(refreshed.institutionId).toBe(secondInstitutionId);
+      expect(refreshed.role).toBe('LOCAL_LEADER');
+      expect(refreshed.assignAllRubricsOnAccept).toBe(true);
+      expect(refreshed.invitedById).toBe(projectLeadUserId);
+      expect(refreshed.token).not.toBe(previousToken);
+      expect(refreshed.acceptedAt).toBeNull();
+      expectInvitationLifetime(refreshed.expiresAt, refreshStartedAt, refreshFinishedAt);
+      expect(sendInviteEmail).toHaveBeenCalledTimes(1);
+      expect(sendInviteEmail).toHaveBeenCalledWith({
+        toEmail: email,
+        token: refreshed.token,
+        institutionName: targetInstitution.name,
+        academicSchoolYear: targetInstitution.academicSchoolYear,
+        role: 'LOCAL_LEADER',
+        invitedByName: 'Project Lead',
+        expiresAt: refreshed.expiresAt,
+      });
+
+      const acceptApp = buildInvitationsTestApp({ id: acceptingUser.id, role: 'USER' });
+      const expiredLinkResponse = await request(acceptApp)
+        .post('/api/invitations/accept')
+        .send({ token: previousToken });
+      expect(expiredLinkResponse.status).toBe(404);
+      expect(expiredLinkResponse.body).toEqual({ error: 'Invitation not found' });
+
+      const acceptResponse = await request(acceptApp)
+        .post('/api/invitations/accept')
+        .send({ token: refreshed.token });
+      expect(acceptResponse.status).toBe(200);
+      expect(acceptResponse.body).toEqual({ status: 'ok' });
+
+      const acceptedInvitation = await prisma.invitation.findUniqueOrThrow({
+        where: { id: expiredInvitation.id },
+      });
+      assert(acceptedInvitation.acceptedAt, 'acceptedAt should be set');
+    } finally {
+      await prisma.userRubricAssignment.deleteMany({ where: { userId: acceptingUser.id } });
+      await prisma.user.delete({ where: { id: acceptingUser.id } });
+      await prisma.invitation.deleteMany({ where: { id: expiredInvitation.id } });
+    }
+  });
+
+  test('POST /invitations/invite assigns a user who signed up after their invitation expired', async () => {
+    vi.mocked(sendInviteEmail).mockClear();
+
+    const existingUser = await prisma.user.create({
+      data: {
+        googleId: `expired-existing-${randomUUID()}`,
+        name: 'Expired Existing User',
+        email: `expired-existing-${randomUUID()}@example.com`,
+        role: 'USER',
+      },
+    });
+    const previousToken = randomBytes(32).toString('hex');
+    const expiredInvitation = await prisma.invitation.create({
+      data: {
+        email: existingUser.email,
+        institutionId,
+        role: 'USER',
+        token: previousToken,
+        expiresAt: new Date(Date.now() - MILLISECONDS_PER_DAY),
+      },
+    });
+    invitationIdsToDelete.push(expiredInvitation.id);
+
+    try {
+      const testApp = buildInvitationsTestApp({
+        id: inviterUserId,
+        role: 'LOCAL_LEADER',
+        institutionId,
+      });
+      const response = await request(testApp).post('/api/invitations/invite').send({
+        email: existingUser.email,
+        role: 'USER',
+        institutionId,
+      });
+
+      expect(response.status).toBe(200);
+      expect(response.body).toEqual({ status: 'ok', assigned: true });
+      expect(sendInviteEmail).not.toHaveBeenCalled();
+
+      const updatedUser = await prisma.user.findUniqueOrThrow({ where: { id: existingUser.id } });
+      expect(updatedUser.institutionId).toBe(institutionId);
+
+      const storedInvitation = await prisma.invitation.findUniqueOrThrow({
+        where: { id: expiredInvitation.id },
+      });
+      expect(storedInvitation.token).toBe(previousToken);
+      assert(storedInvitation.acceptedAt, 'expired invitation should be marked accepted');
+    } finally {
+      await prisma.userRubricAssignment.deleteMany({ where: { userId: existingUser.id } });
+      await prisma.user.delete({ where: { id: existingUser.id } });
+    }
+  });
+
+  test('POST /invitations/invite keeps an expired invitation when the user belongs to another institution', async () => {
+    vi.mocked(sendInviteEmail).mockClear();
+
+    const existingMember = await prisma.user.create({
+      data: {
+        googleId: `expired-other-inst-${randomUUID()}`,
+        name: 'Expired Other Institution User',
+        email: `expired-other-inst-${randomUUID()}@example.com`,
+        role: 'USER',
+        institutionId: secondInstitutionId,
+      },
+    });
+    const previousToken = randomBytes(32).toString('hex');
+    const previousExpiresAt = new Date(Date.now() - MILLISECONDS_PER_DAY);
+    const expiredInvitation = await prisma.invitation.create({
+      data: {
+        email: existingMember.email,
+        institutionId,
+        role: 'USER',
+        token: previousToken,
+        expiresAt: previousExpiresAt,
+      },
+    });
+    invitationIdsToDelete.push(expiredInvitation.id);
+    const storedBefore = await prisma.invitation.findUniqueOrThrow({
+      where: { id: expiredInvitation.id },
+    });
+
+    try {
+      const testApp = buildInvitationsTestApp({
+        id: inviterUserId,
+        role: 'LOCAL_LEADER',
+        institutionId,
+      });
+      const response = await request(testApp).post('/api/invitations/invite').send({
+        email: existingMember.email,
+        role: 'USER',
+        institutionId,
+      });
+
+      expect(response.status).toBe(409);
+      expect(response.body).toEqual({ error: 'User is already assigned to another institution' });
+      expect(sendInviteEmail).not.toHaveBeenCalled();
+
+      const storedInvitation = await prisma.invitation.findUniqueOrThrow({
+        where: { id: expiredInvitation.id },
+      });
+      expect(storedInvitation.token).toBe(previousToken);
+      expect(storedInvitation.expiresAt.getTime()).toBe(storedBefore.expiresAt.getTime());
+    } finally {
+      await prisma.user.delete({ where: { id: existingMember.id } });
+    }
   });
 
   test('POST /invitations/invite assigns existing user without institution to local leader institution', async () => {

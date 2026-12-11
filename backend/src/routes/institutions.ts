@@ -1,10 +1,47 @@
-import { prisma } from '@lib/prisma';
+import { prisma, Prisma } from '@lib/prisma';
 import { Router } from 'express';
 import type { Request, Response } from 'express';
 import type { UserRole } from '@shared/types';
-import crypto from 'crypto';
 import { sendInviteEmail } from '@lib/mailer';
+import { isExpiredUnacceptedInvitation } from '@lib/invitationLifetime';
+import { createInvitationToken, refreshExpiredInvitation } from '@lib/refreshExpiredInvitation';
 const router = Router();
+
+async function saveLocalLeaderInvitation(
+  transaction: Prisma.TransactionClient,
+  params: { institutionId: string; localLeaderEmail: string; invitedByUserId: string }
+) {
+  const invitationByEmail = await transaction.invitation.findFirst({
+    where: { email: { equals: params.localLeaderEmail, mode: 'insensitive' } },
+    select: { id: true, acceptedAt: true, expiresAt: true },
+  });
+  if (invitationByEmail && isExpiredUnacceptedInvitation(invitationByEmail)) {
+    return refreshExpiredInvitation(transaction, {
+      invitationId: invitationByEmail.id,
+      institutionId: params.institutionId,
+      role: 'LOCAL_LEADER',
+      invitedByUserId: params.invitedByUserId,
+      shouldAssignAllRubricsOnAccept: false,
+    });
+  }
+  if (invitationByEmail) {
+    throw new Error('INVITATION_ALREADY_EXISTS');
+  }
+
+  return transaction.invitation.create({
+    data: {
+      email: params.localLeaderEmail,
+      institutionId: params.institutionId,
+      role: 'LOCAL_LEADER' as UserRole,
+      token: createInvitationToken(),
+      invitedByUser: {
+        connect: {
+          id: params.invitedByUserId,
+        },
+      },
+    },
+  });
+}
 
 router.get('/', (req: Request, res: Response) => {
   res.json({ status: 'ok' });
@@ -94,26 +131,10 @@ router.post('/create', async (req: Request, res: Response) => {
         return null;
       }
 
-      const invitationByEmail = await tx.invitation.findUnique({
-        where: { email: localLeaderEmail },
-        select: { id: true },
-      });
-      if (invitationByEmail) {
-        throw new Error('INVITATION_ALREADY_EXISTS');
-      }
-
-      return tx.invitation.create({
-        data: {
-          email: localLeaderEmail,
-          institutionId: institution.id,
-          role: 'LOCAL_LEADER' as UserRole,
-          token: crypto.randomBytes(32).toString('hex'),
-          invitedByUser: {
-            connect: {
-              id: invitedByUserId,
-            },
-          },
-        },
+      return saveLocalLeaderInvitation(tx, {
+        institutionId: institution.id,
+        localLeaderEmail,
+        invitedByUserId,
       });
     });
 
