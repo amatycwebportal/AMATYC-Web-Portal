@@ -13,13 +13,17 @@ import {
   buildGoogleCallbackPath,
   completeConsentedSignIn,
   findRecognizedSignInUser,
+  isExpiredInvitationSignInError,
+  readInvitationTokenStatus,
   type GoogleSignInIdentity,
 } from '@lib/resolveUnrecognizedSignIn';
 
 const router = Router();
 
 const PRIVACY_CONSENT_PATH = '/privacy-consent';
+const ACCEPT_INVITE_PATH = '/accept-invite';
 const SIGN_IN_ERROR_PATH = '/sign-in?auth=error';
+const EXPIRED_INVITATION_TOKEN_STATUS = 'expired';
 
 type SessionRequest = Request & {
   user?: User;
@@ -51,6 +55,24 @@ function executeSaveSession(req: Request): Promise<void> {
 const readInviteToken = (req: Request): string | undefined =>
   typeof req.query.state === 'string' && req.query.state ? req.query.state : undefined;
 
+function buildAcceptInviteRedirect(token: string): string {
+  return `${env.FRONTEND_URL}${ACCEPT_INVITE_PATH}?token=${encodeURIComponent(token)}`;
+}
+
+async function findExpiredInviteRedirect(
+  inviteToken: string | undefined,
+  hasRecognizedUser: boolean
+): Promise<string | null> {
+  if (hasRecognizedUser || !inviteToken) {
+    return null;
+  }
+  const status = await readInvitationTokenStatus(inviteToken);
+  if (status !== EXPIRED_INVITATION_TOKEN_STATUS) {
+    return null;
+  }
+  return buildAcceptInviteRedirect(inviteToken);
+}
+
 async function handleGoogleIdentity(params: {
   req: Request;
   res: Response;
@@ -59,6 +81,14 @@ async function handleGoogleIdentity(params: {
   const { req, res, identity } = params;
   const inviteToken = readInviteToken(req);
   const recognizedUser = await findRecognizedSignInUser(identity);
+  const expiredInviteRedirect = await findExpiredInviteRedirect(
+    inviteToken,
+    Boolean(recognizedUser)
+  );
+  if (expiredInviteRedirect) {
+    res.redirect(expiredInviteRedirect);
+    return;
+  }
 
   if (recognizedUser && hasAcceptedPrivacyConsent(recognizedUser)) {
     await executeLogIn(req, recognizedUser);
@@ -124,7 +154,10 @@ router.post('/privacy-consent/pending', async (req: Request, res: Response) => {
   }
 
   try {
-    const user = await completeConsentedSignIn(pendingSignIn.identity);
+    const user = await completeConsentedSignIn(
+      pendingSignIn.identity,
+      pendingSignIn.inviteToken ? { inviteToken: pendingSignIn.inviteToken } : {}
+    );
     clearPendingSignIn(req.session);
     await executeLogIn(req, user);
     const redirectPath = await buildGoogleCallbackPath({
@@ -133,6 +166,18 @@ router.post('/privacy-consent/pending', async (req: Request, res: Response) => {
     });
     res.json({ user: serializeSessionUser(user), redirectPath });
   } catch (error) {
+    if (isExpiredInvitationSignInError(error)) {
+      const inviteToken = pendingSignIn.inviteToken;
+      clearPendingSignIn(req.session);
+      const redirectPath = inviteToken
+        ? `${ACCEPT_INVITE_PATH}?token=${encodeURIComponent(inviteToken)}`
+        : undefined;
+      res.status(409).json({
+        error: 'Invitation expired',
+        ...(redirectPath ? { redirectPath } : {}),
+      });
+      return;
+    }
     console.error('Failed to complete sign-in after privacy consent', error);
     res.status(500).json({ error: 'Failed to record privacy consent' });
   }

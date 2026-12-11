@@ -1,14 +1,15 @@
 import { assignAliasName } from '@lib/assignAliasName';
 import { ensureRubricVersionForRubric } from '@lib/rubricVersion';
 import { AssignmentStatus, prisma, Prisma } from '@lib/prisma';
-import { grantInvitationAccess } from '@lib/resolveUnrecognizedSignIn';
+import { grantInvitationAccess, readInvitationTokenStatus } from '@lib/resolveUnrecognizedSignIn';
 import { Router } from 'express';
 import type { Request, Response } from 'express';
 import { USER_ROLES, type UserRole } from '@shared/types';
 import { hasAcceptedPrivacyConsent } from '@shared/privacyPolicy';
 import { GENERAL_PATHWAY_ID } from '@shared/pathways';
-import crypto from 'crypto';
 import { sendInviteEmail } from '@lib/mailer';
+import { isExpiredUnacceptedInvitation } from '@lib/invitationLifetime';
+import { createInvitationToken, refreshExpiredInvitation } from '@lib/refreshExpiredInvitation';
 
 const INVITE_TRANSACTION_TIMEOUT_MS = 15_000;
 const router = Router();
@@ -173,6 +174,16 @@ router.get('/', (_req: Request, res: Response) => {
   res.json({ status: 'ok' });
 });
 
+router.get('/token-status', async (req: Request, res: Response) => {
+  const token = req.query.token;
+  if (typeof token !== 'string' || token.length === 0) {
+    return res.status(400).json({ error: 'Token is required' });
+  }
+
+  const status = await readInvitationTokenStatus(token);
+  return res.json({ status });
+});
+
 router.post('/accept', async (req: Request, res: Response) => {
   if (!req.user) {
     return res.status(401).json({ error: 'Not authenticated' });
@@ -326,31 +337,47 @@ router.post('/invite', async (req: Request, res: Response) => {
 
   const existingInvitation = await prisma.invitation.findFirst({
     where: { email: { equals: normalizedEmail, mode: 'insensitive' } },
-    select: { acceptedAt: true },
+    select: { id: true, acceptedAt: true, expiresAt: true },
   });
-  if (existingInvitation && !existingInvitation.acceptedAt) {
+  if (
+    existingInvitation &&
+    !existingInvitation.acceptedAt &&
+    !isExpiredUnacceptedInvitation(existingInvitation)
+  ) {
     return res.status(409).json({ error: 'A pending invitation already exists for this email.' });
   }
 
   let invitation;
-  try {
-    invitation = await prisma.invitation.create({
-      data: {
-        email: normalizedEmail,
-        institutionId: institutionId,
-        role: role,
-        assignAllRubricsOnAccept: shouldAssignAllRubricsOnAccept,
-        token: crypto.randomBytes(32).toString('hex'),
-        invitedByUser: {
-          connect: {
-            id: sessionUser.id,
+  if (existingInvitation && isExpiredUnacceptedInvitation(existingInvitation)) {
+    invitation = await prisma.$transaction((transaction) =>
+      refreshExpiredInvitation(transaction, {
+        invitationId: existingInvitation.id,
+        institutionId,
+        role,
+        invitedByUserId: sessionUser.id,
+        shouldAssignAllRubricsOnAccept,
+      })
+    );
+  } else {
+    try {
+      invitation = await prisma.invitation.create({
+        data: {
+          email: normalizedEmail,
+          institutionId: institutionId,
+          role: role,
+          assignAllRubricsOnAccept: shouldAssignAllRubricsOnAccept,
+          token: createInvitationToken(),
+          invitedByUser: {
+            connect: {
+              id: sessionUser.id,
+            },
           },
         },
-      },
-    });
-  } catch (error) {
-    console.error('Failed to create invitation', error);
-    return res.status(500).json({ error: 'Failed to create invitation' });
+      });
+    } catch (error) {
+      console.error('Failed to create invitation', error);
+      return res.status(500).json({ error: 'Failed to create invitation' });
+    }
   }
 
   try {
